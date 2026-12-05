@@ -1,4 +1,5 @@
 import io
+import os
 import re
 from datetime import datetime
 import pandas as pd
@@ -50,13 +51,16 @@ st.markdown(
 st.title("🩺 Pilotage RH & Audit Intégral — Médecins Résidents")
 st.caption("Indicateurs globaux, suivi 2026, mouvements, paiements bénévoles, détection d'anomalies et éditions PDF")
 
+# --- CHARGEMENT AUTOMATIQUE DU FICHIER PAR DÉFAUT + OPTION DE REMPLACEMENT ---
+DEFAULT_EXCEL_PATH = "base_medecins_residents.xlsx"
+
 uploaded_file = st.sidebar.file_uploader(
-    "📂 Importer le classeur Excel (.xlsx)",
+    "🔄 Remplacer par un nouveau fichier (.xlsx)",
     type=["xlsx", "xls"],
+    help="Laissez vide pour utiliser automatiquement la base enregistrée sur le serveur.",
 )
 
 def sanitize_sheet_name(name):
-    """Nettoie un nom d'onglet Excel pour éviter toute ValueError (caractères interdits et > 31 car.)."""
     cleaned = re.sub(r'[\\/*?:\[\]]', '-', str(name)).strip()
     return cleaned[:31] if cleaned else "Feuille"
 
@@ -99,11 +103,32 @@ def load_and_clean_sheets(file_bytes):
 
     return data
 
+# Résolution de la source (fichier importé OU fichier enregistré dans le dépôt)
+file_bytes = None
+if uploaded_file is not None:
+    file_bytes = uploaded_file.getvalue()
+    st.sidebar.success(f"📂 Fichier chargé : {uploaded_file.name}")
+elif os.path.exists(DEFAULT_EXCEL_PATH):
+    with open(DEFAULT_EXCEL_PATH, "rb") as f:
+        file_bytes = f.read()
+    st.sidebar.info("✅ Base par défaut connectée automatiquement.")
+else:
+    st.warning(
+        f"⚠️ Aucun fichier par défaut (`{DEFAULT_EXCEL_PATH}`) trouvé sur le serveur. "
+        "Importez votre classeur Excel dans la barre latérale."
+    )
+    st.stop()
+
+sheets = load_and_clean_sheets(file_bytes)
+df_base = sheets.get("base Globale résidents", pd.DataFrame())
+df_sit26 = sheets.get("SITUATION   BASE  2026", pd.DataFrame())
+df_mouv = sheets.get("MOUVEMENT", pd.DataFrame())
+df_paie = sheets.get("Situation Paiemant Bénévole  24", pd.DataFrame())
+
 # --- MOTEUR DE DÉTECTION DES ANOMALIES ---
 def detect_anomalies(df_base, df_mouv):
     anomalies = {}
 
-    # 1. Doublons CIN
     if "CIN" in df_base.columns:
         cin_s = df_base["CIN"].astype(str).str.strip().str.upper()
         mask_cin = cin_s.duplicated(keep=False) & ~cin_s.isin(["NAN", "NONE", ""])
@@ -111,7 +136,6 @@ def detect_anomalies(df_base, df_mouv):
     else:
         anomalies["Doublons CIN"] = pd.DataFrame()
 
-    # 2. Noms doubles ou inversés (FR)
     if "Nom" in df_base.columns and "Prénom" in df_base.columns:
         nom_clean = df_base["Nom"].fillna("").astype(str).str.strip().str.upper().str.replace(r"\s+", " ", regex=True)
         prenom_clean = df_base["Prénom"].fillna("").astype(str).str.strip().str.upper().str.replace(r"\s+", " ", regex=True)
@@ -125,7 +149,6 @@ def detect_anomalies(df_base, df_mouv):
     else:
         anomalies["Noms Doubles ou Inverses FR"] = pd.DataFrame()
 
-    # 3. Noms doubles (Arabe)
     if "الاسم و النسب" in df_base.columns:
         ar_clean = df_base["الاسم و النسب"].fillna("").astype(str).str.strip().str.replace(r"\s+", " ", regex=True)
         mask_ar = ar_clean.duplicated(keep=False) & (ar_clean != "")
@@ -133,7 +156,6 @@ def detect_anomalies(df_base, df_mouv):
     else:
         anomalies["Noms Doubles Arabe"] = pd.DataFrame()
 
-    # 4. Actifs présents dans MOUVEMENT (cessation / abandon)
     if "CIN" in df_base.columns and not df_mouv.empty and "CIN" in df_mouv.columns:
         cins_partis = set(df_mouv["CIN"].dropna().astype(str).str.strip().str.upper()) - {"", "NAN", "NONE"}
         mask_actif_parti = df_base["CIN"].isin(cins_partis)
@@ -147,14 +169,12 @@ def detect_anomalies(df_base, df_mouv):
     else:
         anomalies["Actifs dans MOUVEMENT"] = pd.DataFrame()
 
-    # 5. Sexe manquant ou code invalide (ex: H au lieu de M)
     if "Sexe_Brut" in df_base.columns:
         mask_sexe = ~df_base["Sexe_Brut"].str.upper().isin(["M", "F"])
         anomalies["Sexe Manquant ou Invalide"] = df_base[mask_sexe]
     else:
         anomalies["Sexe Manquant ou Invalide"] = pd.DataFrame()
 
-    # 6. Dates incohérentes (Fin < Début)
     if "Date de début de formation" in df_base.columns and "Date de Fin de formation" in df_base.columns:
         mask_dates = df_base["Date de Fin de formation"] < df_base["Date de début de formation"]
         anomalies["Dates Incoherentes"] = df_base[mask_dates]
@@ -179,7 +199,6 @@ def generate_global_report_pdf(df_base, df_sit26, df_mouv, df_paie, anomalies, s
     pdf.cell(0, 6, clean_text_pdf(f"Date d'edition : {datetime.now().strftime('%d/%m/%Y %H:%M')}"), ln=True, align="C")
     pdf.ln(5)
 
-    # 1. Synthèse globale
     pdf.set_font("Helvetica", "B", 11)
     pdf.set_fill_color(241, 245, 249)
     pdf.cell(0, 8, clean_text_pdf("1. SYNTHESE DES EFFECTIFS & INDICATEURS CLES"), ln=True, fill=True)
@@ -203,7 +222,6 @@ def generate_global_report_pdf(df_base, df_sit26, df_mouv, df_paie, anomalies, s
         pdf.cell(0, 6, clean_text_pdf(l), ln=True)
     pdf.ln(4)
 
-    # 2. Bilan des anomalies
     pdf.set_font("Helvetica", "B", 11)
     pdf.cell(0, 8, clean_text_pdf("2. AUDIT DE QUALITE & ANOMALIES DETECTEES"), ln=True, fill=True)
     pdf.ln(2)
@@ -213,7 +231,6 @@ def generate_global_report_pdf(df_base, df_sit26, df_mouv, df_paie, anomalies, s
         pdf.cell(40, 6, clean_text_pdf(f"{len(df_a)} cas"), border="B", ln=True, align="R")
     pdf.ln(4)
 
-    # 3. Top Spécialités
     if "Spécialité" in df_base.columns:
         pdf.set_font("Helvetica", "B", 11)
         pdf.cell(0, 8, clean_text_pdf("3. TOP 10 DES SPECIALITES"), ln=True, fill=True)
@@ -266,19 +283,8 @@ def generate_personal_card_pdf(row):
     pdf.cell(0, 6, clean_text_pdf(f"Document genere le {datetime.now().strftime('%d/%m/%Y')} - Direction des Ressources Humaines"), ln=True, align="R")
     return bytes(pdf.output())
 
-if uploaded_file is None:
-    st.info("👈 Importez votre fichier **`BASE DES MEDECINS RESIDENTS FINALE (1).xlsx`** dans la barre latérale.")
-    st.stop()
-
-sheets = load_and_clean_sheets(uploaded_file.getvalue())
-df_base = sheets.get("base Globale résidents", pd.DataFrame())
-df_sit26 = sheets.get("SITUATION   BASE  2026", pd.DataFrame())
-df_mouv = sheets.get("MOUVEMENT", pd.DataFrame())
-df_paie = sheets.get("Situation Paiemant Bénévole  24", pd.DataFrame())
-
 anomalies_dict, score_integrite, nb_dossiers_anomalies = detect_anomalies(df_base, df_mouv)
 
-# --- CALCULS DE TOUS LES INDICATEURS ---
 total_res = len(df_base)
 nb_cont = df_base["Statut"].astype(str).str.contains("Contrat", case=False, na=False).sum() if "Statut" in df_base.columns else 0
 nb_ben = df_base["Statut"].astype(str).str.contains("Bénévole", case=False, na=False).sum() if "Statut" in df_base.columns else 0
@@ -292,7 +298,6 @@ nb_doublons_tot = (
 )
 nb_actifs_mouv = len(anomalies_dict["Actifs dans MOUVEMENT"])
 
-# Indicateurs Situation 2026 & Paiement Bénévoles
 nb_sit26 = len(df_sit26)
 nb_paie_tot = len(df_paie)
 nb_paie_attente = (
@@ -329,7 +334,7 @@ st.sidebar.download_button(
     use_container_width=True,
 )
 
-# --- BANDEAU KPI (LIGNE 1 : EFFECTIFS & QUALITÉ) ---
+# --- BANDEAU KPI (LIGNE 1) ---
 k1, k2, k3, k4, k5 = st.columns(5)
 k1.metric("Effectif Base Globale", total_res, f"{taux_fem}% Femmes")
 k2.metric("Contractuels (MS & CHU)", nb_cont, f"{round(nb_cont/total_res*100, 1) if total_res else 0}%")
@@ -347,7 +352,7 @@ k5.metric(
     delta_color="inverse" if (nb_doublons_tot + nb_actifs_mouv) > 0 else "normal",
 )
 
-# --- BANDEAU KPI (LIGNE 2 : SUIVI OPÉRATIONNEL 2026, MOUVEMENTS & PAIE) ---
+# --- BANDEAU KPI (LIGNE 2) ---
 s1, s2, s3, s4 = st.columns(4)
 s1.metric("Dossiers Situation 2026", nb_sit26)
 s2.metric("Mouvements & Cessations", len(df_mouv))
@@ -372,7 +377,6 @@ tab_dash, tab_anom, tab_carte, tab_base, tab_sit26, tab_mouv, tab_paie = st.tabs
     "💳 Paiement Bénévoles",
 ])
 
-# 1. TABLEAU DE BORD COMPLET (TOUS LES INDICATEURS)
 with tab_dash:
     c1, c2 = st.columns(2)
     with c1:
@@ -455,11 +459,8 @@ with tab_dash:
             )
             st.plotly_chart(fig_paie, use_container_width=True)
 
-# 2. DÉTECTION D'ANOMALIES
 with tab_anom:
     st.subheader("🚨 Centre de Détection des Anomalies & Contrôle d'Intégrité")
-    st.caption("Vérification automatique des noms doubles (FR/AR), inversions Nom/Prénom, doublons CIN, résidents déjà partis dans MOUVEMENT et champs manquants.")
-
     cols_a = st.columns(3)
     for idx, (titre_a, df_a) in enumerate(anomalies_dict.items()):
         with cols_a[idx % 3]:
@@ -467,15 +468,11 @@ with tab_anom:
             st.metric(titre_a, len(df_a), statut_txt, delta_color="inverse" if len(df_a) > 0 else "off")
 
     st.divider()
-
     types_avec_cas = [k for k, v in anomalies_dict.items() if len(v) > 0]
     if not types_avec_cas:
         st.success("🎉 Aucune anomalie détectée dans votre base !")
     else:
-        choix_anom = st.selectbox(
-            "Sélectionner la catégorie d'anomalie à inspecter :",
-            types_avec_cas,
-        )
+        choix_anom = st.selectbox("Sélectionner la catégorie d'anomalie à inspecter :", types_avec_cas)
         df_selected_anom = anomalies_dict[choix_anom].drop(columns=["Sexe_Brut"], errors="ignore")
         cols_affichage = [
             c for c in [
@@ -485,7 +482,6 @@ with tab_anom:
         ]
         st.dataframe(df_selected_anom[cols_affichage], use_container_width=True, height=360)
 
-        # Export Excel sécurisé des anomalies
         buf_anom = io.BytesIO()
         with pd.ExcelWriter(buf_anom, engine="openpyxl") as writer:
             for k, df_a in anomalies_dict.items():
@@ -500,7 +496,6 @@ with tab_anom:
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
 
-# 3. CARTE PERSONNELLE & FICHE BILINGUE + TÉLÉCHARGEMENT PDF
 with tab_carte:
     st.subheader("🪪 Carte Personnelle du Médecin Résident & Export PDF")
     if not df_base.empty and "CIN" in df_base.columns:
@@ -560,7 +555,6 @@ with tab_carte:
             mime="application/pdf",
         )
 
-# 4. BASE GLOBALE + EXPORT FILTRÉ
 with tab_base:
     f1, f2, f3, f4 = st.columns(4)
     search_q = f1.text_input("🔍 Recherche (CIN, Nom, الاسم)")
@@ -591,7 +585,6 @@ with tab_base:
     )
     st.dataframe(filtered, use_container_width=True, height=460)
 
-# 5. SITUATION 2026
 with tab_sit26:
     if not df_sit26.empty:
         if "Observation" in df_sit26.columns:
@@ -602,7 +595,6 @@ with tab_sit26:
             df_s26_v = df_sit26
         st.dataframe(df_s26_v, use_container_width=True, height=480)
 
-# 6. MOUVEMENTS
 with tab_mouv:
     if not df_mouv.empty:
         if "Situation" in df_mouv.columns:
@@ -613,7 +605,6 @@ with tab_mouv:
             df_mv_v = df_mouv
         st.dataframe(df_mv_v, use_container_width=True, height=480)
 
-# 7. PAIEMENT BÉNÉVOLES
 with tab_paie:
     if not df_paie.empty:
         if "Paiement" in df_paie.columns:
