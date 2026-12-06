@@ -35,12 +35,11 @@ with col_h2:
   st.title("🚢 Logistique Portuaire & Transport International")
   st.caption(
       "Pilotage de la chaîne logistique globale : trafic EVP (TEU), Dwell"
-      " Time portuaire, maîtrise des surestaries et rentabilité des opérations"
-      " de transit."
+      " Time portuaire, simulation d'expéditions et Green Supply Chain."
   )
 
 
-# 2. Chargement ou génération des données logistiques
+# 2. Chargement des données
 @st.cache_data
 def charger_donnees_logistique():
   chemin_csv = chemin_racine / "donnees_logistique.csv"
@@ -49,9 +48,7 @@ def charger_donnees_logistique():
   if chemin_csv.exists():
     return pd.read_csv(chemin_csv)
 
-  # Jeu de données de démonstration intégré (Corridors Maritimes & Routiers)
   data = [
-      # Janvier
       [
           "Janvier",
           "Tanger Med - Europe (Algésiras/Marseille)",
@@ -104,7 +101,6 @@ def charger_donnees_logistique():
           98.2,
           87.0,
       ],
-      # Fevrier
       [
           "Fevrier",
           "Tanger Med - Europe (Algésiras/Marseille)",
@@ -157,7 +153,6 @@ def charger_donnees_logistique():
           98.5,
           88.5,
       ],
-      # Mars
       [
           "Mars",
           "Tanger Med - Europe (Algésiras/Marseille)",
@@ -210,7 +205,6 @@ def charger_donnees_logistique():
           98.8,
           90.0,
       ],
-      # Avril
       [
           "Avril",
           "Tanger Med - Europe (Algésiras/Marseille)",
@@ -263,7 +257,6 @@ def charger_donnees_logistique():
           98.4,
           89.0,
       ],
-      # Mai
       [
           "Mai",
           "Tanger Med - Europe (Algésiras/Marseille)",
@@ -316,7 +309,6 @@ def charger_donnees_logistique():
           99.0,
           91.0,
       ],
-      # Juin
       [
           "Juin",
           "Tanger Med - Europe (Algésiras/Marseille)",
@@ -388,7 +380,7 @@ def charger_donnees_logistique():
 
 df_log = charger_donnees_logistique()
 
-# 3. Filtres en barre latérale
+# 3. Filtres latéraux
 with st.sidebar:
   st.header("⚙️ Paramètres Logistiques")
   mois_dispo = ["Tous les mois"] + list(df_log["mois"].unique())
@@ -409,7 +401,7 @@ if corridor_choisi != "Tous les corridors":
 if mode_choisi != "Tous les modes":
   df_vue = df_vue[df_vue["mode_transport"] == mode_choisi]
 
-# 4. Calculs des KPIs Logistiques & Portuaires
+# 4. Calculs des KPIs globaux
 total_evp = df_vue["volume_evp"].sum()
 total_tonnage = df_vue["tonnage"].sum()
 ca_log_kmad = df_vue["ca_transit_kmad"].sum()
@@ -431,10 +423,11 @@ otif_moyen = df_vue["taux_otif_pct"].mean()
 remplissage_moyen = df_vue["taux_remplissage_pct"].mean()
 
 # 5. Onglets de Navigation
-tab_synthese, tab_portuaire, tab_simulateur, tab_audit = st.tabs([
+tab_synthese, tab_portuaire, tab_simulateur, tab_whatif, tab_audit = st.tabs([
     "📊 Synthèse Trafic & Marges",
     "⚓ Performance Portuaire & Dwell Time",
-    "🧮 Simulateur Fret, Douane & Surestaries",
+    "🎓 Labo Simulation Expédition & Waterfall",
+    "🔮 Simulateur Budgétaire Supply Chain",
     "📄 Note d'Audit Logistique (PDF)",
 ])
 
@@ -603,53 +596,142 @@ with tab_portuaire:
     )
     st.plotly_chart(fig_otif, use_container_width=True)
 
-# --- ONGLET 3 : SIMULATEUR FRET, DOUANE & SURESTARIES ---
+# --- ONGLET 3 : LABO SIMULATION EXPÉDITION & WATERFALL ---
 with tab_simulateur:
-  st.subheader("🧮 Simulateur de Cotation & Rentabilité d'Expédition")
+  st.subheader("🎓 Labo Interactif : Simulation d'Expédition, Waterfall & Bilan CO₂")
   st.caption(
-      "Évaluez le coût complet rendu (Landed Cost) et l'impact des dépassements"
-      " de franchise portuaire sur votre marge."
+      "Sélectionnez un cas d'étude prédéfini ou modifiez les curseurs pour"
+      " observer l'impact du Dwell Time et des Incoterms sur la marge."
   )
 
+  # Sélecteur de Scénarios Pédagogiques pré-chargés
+  scenario_choisi = st.radio(
+      "📌 Charger un scénario de simulation :",
+      [
+          "Cas 1 : Blocage Douanier Tanger Med (11 jours - Crise Surestaries)",
+          "Cas 2 : Dédouanement Anticipé PortNet (4 jours - Zéro Surestaries)",
+          "Cas 3 : Expédition Express Routière TIR Maroc-Espagne",
+          "Mode Personnalisé (Saisie libre)",
+      ],
+      horizontal=True,
+  )
+
+  # Paramètres par défaut selon le scénario
+  if "Cas 1" in scenario_choisi:
+    def_incoterm = 1  # CIF
+    def_equip = 1  # 40' HC (2 EVP)
+    def_nb = 8
+    def_prix = 240000.0
+    def_fret = 18000.0
+    def_douane = 5500.0
+    def_franchise = 5
+    def_sejour = 11
+    def_penalite = 850.0
+    def_distance = 14500
+  elif "Cas 2" in scenario_choisi:
+    def_incoterm = 1  # CIF
+    def_equip = 1  # 40' HC (2 EVP)
+    def_nb = 8
+    def_prix = 240000.0
+    def_fret = 18000.0
+    def_douane = 5500.0
+    def_franchise = 5
+    def_sejour = 4
+    def_penalite = 850.0
+    def_distance = 14500
+  elif "Cas 3" in scenario_choisi:
+    def_incoterm = 2  # DDP
+    def_equip = 2  # Remorque TIR (2 EVP)
+    def_nb = 4
+    def_prix = 128000.0
+    def_fret = 21000.0
+    def_douane = 2800.0
+    def_franchise = 2
+    def_sejour = 1
+    def_penalite = 1200.0
+    def_distance = 1850
+  else:
+    def_incoterm = 0
+    def_equip = 0
+    def_nb = 5
+    def_prix = 145000.0
+    def_fret = 14500.0
+    def_douane = 4800.0
+    def_franchise = 5
+    def_sejour = 7
+    def_penalite = 650.0
+    def_distance = 4500
+
+  st.divider()
   s_col1, s_col2 = st.columns(2)
   with s_col1:
-    st.markdown("#### 1. Paramètres de l'Opération")
+    st.markdown("#### 1. Paramètres Commerciaux & Équipement")
     incoterm = st.selectbox(
         "Incoterm de référence :",
-        ["FOB (Free On Board)", "CIF (Cost, Insurance & Freight)", "DDP (Delivered Duty Paid)"],
+        [
+            "FOB (Free On Board)",
+            "CIF (Cost, Insurance & Freight)",
+            "DDP (Delivered Duty Paid)",
+        ],
+        index=def_incoterm,
     )
     type_conteneur = st.selectbox(
         "Équipement :",
-        ["Conteneur 20' Dry (1 EVP)", "Conteneur 40' High Cube (2 EVP)", "Remorque TIR Complète"],
+        [
+            "Conteneur 20' Dry (1 EVP)",
+            "Conteneur 40' High Cube (2 EVP)",
+            "Remorque TIR Complète (2 EVP)",
+        ],
+        index=def_equip,
     )
-    nb_unites = st.number_input("Nombre de conteneurs / remorques", min_value=1, value=5)
+    # Coefficient EVP
+    coef_evp = 1 if "20'" in type_conteneur else 2
+
+    nb_unites = st.number_input(
+        "Nombre de conteneurs / remorques", min_value=1, value=def_nb
+    )
+    volume_evp_dossier = nb_unites * coef_evp
+    st.caption(
+        f"📦 Capacité équivalente du lot : **{volume_evp_dossier} EVP (TEU)**"
+    )
+
     prix_vente_dossier = st.number_input(
-        f"Facturation client totale ({devise})", value=145000.0, step=5000.0
+        f"Facturation client totale ({devise})", value=def_prix, step=5000.0
+    )
+    distance_km = st.number_input(
+        "Distance parcourue (km) pour bilan carbone",
+        min_value=100,
+        value=def_distance,
+        step=500,
     )
 
   with s_col2:
-    st.markdown("#### 2. Décomposition des Coûts & Délais Portuaires")
+    st.markdown("#### 2. Coûts Directs & Séjour Portuaire (Dwell Time)")
     fret_unitaire = st.number_input(
-        f"Fret maritime / routier unitaire ({devise})", value=14500.0, step=500.0
+        f"Fret maritime / routier unitaire ({devise})",
+        value=def_fret,
+        step=500.0,
     )
     manutention_douane_u = st.number_input(
         f"Acconage, THC, transit & douane / unité ({devise})",
-        value=4800.0,
+        value=def_douane,
         step=200.0,
     )
     jours_franchise = st.number_input(
-        "Jours de franchise portuaire accordés (Free Time)", min_value=1, value=5
+        "Jours de franchise portuaire accordés (Free Time)",
+        min_value=1,
+        value=def_franchise,
     )
     jours_sejour_reels = st.slider(
-        "Durée réelle d'immobilisation au port (jours)", 1, 20, 7
+        "Durée réelle d'immobilisation au port (jours)", 1, 20, def_sejour
     )
     tarif_surestarie_jour = st.number_input(
         f"Pénalité surestarie & magasinage / unité / jour ({devise})",
-        value=650.0,
+        value=def_penalite,
         step=50.0,
     )
 
-  # Calculs de simulation
+  # Calculs financiers & environnementaux du dossier
   jours_depassement = max(0, jours_sejour_reels - jours_franchise)
   cout_fret_total = fret_unitaire * nb_unites
   cout_port_douane_total = manutention_douane_u * nb_unites
@@ -665,11 +747,26 @@ with tab_simulateur:
       (marge_dossier / prix_vente_dossier * 100) if prix_vente_dossier > 0 else 0
   )
 
+  cout_par_evp = (
+      cout_revient_dossier / volume_evp_dossier if volume_evp_dossier > 0 else 0
+  )
+  marge_par_evp = (
+      marge_dossier / volume_evp_dossier if volume_evp_dossier > 0 else 0
+  )
+
+  # Calcul Empreinte Carbone CO2 (Facteurs moyens : Maritime = 15g CO2/t.km, Routier = 85g CO2/t.km, poids moyen 14T/EVP)
+  tonnage_estime = volume_evp_dossier * 14.0
+  facteur_emission = 0.085 if "TIR" in type_conteneur else 0.015  # en kg CO2 / t.km
+  emissions_co2_tonnes = (tonnage_estime * distance_km * facteur_emission) / 1000.0
+
   st.divider()
-  res1, res2, res3, res4 = st.columns(4)
+  st.subheader("3. Tableau de Bord du Dossier Simulé")
+
+  res1, res2, res3, res4, res5 = st.columns(5)
   res1.metric(
-      "Coût de Revient Dossier",
+      "Coût de Revient Total",
       f"{cout_revient_dossier:,.0f} {devise}".replace(",", " "),
+      f"{cout_par_evp:,.0f} {devise}/EVP",
   )
   res2.metric(
       "Pénalités Surestaries",
@@ -680,26 +777,130 @@ with tab_simulateur:
   res3.metric(
       "Marge Nette Dossier",
       f"{marge_dossier:,.0f} {devise}".replace(",", " "),
-      f"{taux_marge_dossier:.1f}%",
+      f"Taux : {taux_marge_dossier:.1f}%",
   )
   res4.metric(
-      "Coût Unitaire Rendu",
-      f"{(cout_revient_dossier/nb_unites):,.0f} {devise}/u".replace(",", " "),
+      "Marge Unitaire / EVP",
+      f"{marge_par_evp:,.0f} {devise}/EVP".replace(",", " "),
+  )
+  res5.metric(
+      "Empreinte Carbone (RSE)",
+      f"{emissions_co2_tonnes:.2f} t CO₂",
+      f"{tonnage_estime:.0f} T transportées",
   )
 
   if jours_depassement > 0:
-    st.warning(
-        f"⚠️ **Alerte Dédouanement :** Un retard de **{jours_depassement}"
-        " jour(s)** au-delà de la franchise ampute la marge du dossier de"
-        f" **{penalite_surestaries_totale:,.0f} {devise}**."
+    st.error(
+        f"🚨 **Destruction de Marge Détectée :** Un retard de"
+        f" **{jours_depassement} jour(s)** au-delà de la franchise ampute la"
+        f" marge du dossier de **{penalite_surestaries_totale:,.0f} {devise}**"
+        f" (soit **{(penalite_surestaries_totale/prix_vente_dossier*100):.1f}%**"
+        " du chiffre d'affaires)."
     )
   else:
     st.success(
-        "✅ **Enlèvement dans les délais :** Aucune pénalité de surestarie ni"
-        " de stationnement encourue."
+        "✅ **Performance Optimale :** Enlèvement dans les délais de"
+        " franchise. Aucune pénalité portuaire encourue."
     )
 
-# --- ONGLET 4 : NOTE D'AUDIT LOGISTIQUE PDF ---
+  # Graphique Waterfall (Cascade de formation de la marge)
+  st.subheader("4. Cascade de Formation de la Marge (Waterfall Chart)")
+  fig_waterfall = go.Figure(
+      go.Waterfall(
+          name="Décomposition Dossier",
+          orientation="v",
+          measure=["absolute", "relative", "relative", "relative", "total"],
+          x=[
+              "Chiffre d'Affaires",
+              "Fret Transport",
+              "Acconage & Douane",
+              "Surestaries Port",
+              "Marge Nette",
+          ],
+          textposition="outside",
+          text=[
+              f"{prix_vente_dossier:,.0f}",
+              f"-{cout_fret_total:,.0f}",
+              f"-{cout_port_douane_total:,.0f}",
+              f"-{penalite_surestaries_totale:,.0f}",
+              f"{marge_dossier:,.0f}",
+          ],
+          y=[
+              prix_vente_dossier,
+              -cout_fret_total,
+              -cout_port_douane_total,
+              -penalite_surestaries_totale,
+              marge_dossier,
+          ],
+          connector={"line": {"color": "rgb(100, 116, 139)"}},
+          decreasing={"marker": {"color": "#EF4444"}},
+          increasing={"marker": {"color": "#1E3A8A"}},
+          totals={"marker": {"color": "#10B981" if marge_dossier >= 0 else "#DC2626"}},
+      )
+  )
+  fig_waterfall.update_layout(
+      title=f"Cascade de Formation du Résultat sur le Dossier ({devise})",
+      yaxis_title=f"Montant ({devise})",
+      showlegend=False,
+  )
+  st.plotly_chart(fig_waterfall, use_container_width=True)
+
+# --- ONGLET 4 : SIMULATEUR BUDGÉTAIRE SUPPLY CHAIN (WHAT-IF) ---
+with tab_whatif:
+  st.subheader("🔮 Simulateur Budgétaire Global (What-If Supply Chain)")
+  st.caption(
+      "Mesurez l'impact d'un plan d'action logistique global sur la rentabilité"
+      " annuelle des corridors."
+  )
+
+  w_col1, w_col2, w_col3 = st.columns(3)
+  with w_col1:
+    var_trafic_pct = st.slider(
+        "Croissance du volume EVP (%)", -20, 30, 10, step=1
+    )
+  with w_col2:
+    reduction_surestaries_pct = st.slider(
+        "Réduction des surestaries via PortNet (%)", 0, 80, 40, step=5
+    )
+  with w_col3:
+    variation_fret_pct = st.slider(
+        "Variation des taux de fret achats (%)", -15, 25, 3, step=1
+    )
+
+  ca_simule = ca_log_kmad * (1 + var_trafic_pct / 100.0)
+  cout_direct_simule = (
+      cout_direct_kmad
+      * (1 + var_trafic_pct / 100.0)
+      * (1 + variation_fret_pct / 100.0)
+  )
+  surestaries_simulees = (
+      surestaries_kmad
+      * (1 + var_trafic_pct / 100.0)
+      * (1 - reduction_surestaries_pct / 100.0)
+  )
+
+  marge_simulee = ca_simule - cout_direct_simule - surestaries_simulees
+  gain_marge = marge_simulee - marge_log_kmad
+
+  m1, m2, m3 = st.columns(3)
+  m1.metric(
+      "CA Transit Projeté",
+      f"{ca_simule:,.0f} k{devise}".replace(",", " "),
+      f"{var_trafic_pct:+}%",
+  )
+  m2.metric(
+      "Économie Surestaries",
+      f"{(surestaries_kmad - surestaries_simulees):+,.0f} k{devise}".replace(
+          ",", " "
+      ),
+  )
+  m3.metric(
+      "Nouvelle Marge Nette",
+      f"{marge_simulee:,.0f} k{devise}".replace(",", " "),
+      f"{gain_marge:+,.0f} k{devise}",
+  )
+
+# --- ONGLET 5 : NOTE D'AUDIT LOGISTIQUE PDF ---
 with tab_audit:
   st.subheader("📄 Note de Synthèse Logistique & Portuaire (PDF)")
 
@@ -773,12 +974,7 @@ with tab_audit:
     pdf.set_font("Helvetica", "", 10)
     pdf.cell(90, 8, f"  - Dwell Time Moyen : {dwell:.1f} jours", 1)
     pdf.cell(90, 8, f"  - Taux de Service (OTIF) : {otif:.1f} %", 1, ln=True)
-    pdf.cell(
-        90,
-        8,
-        f"  - Cout Surestaries : {surest:,.0f} k{dev}",
-        1,
-    )
+    pdf.cell(90, 8, f"  - Cout Surestaries : {surest:,.0f} k{dev}", 1)
     pdf.cell(90, 8, "  - Statut Douane : Fluide", 1, ln=True)
     pdf.ln(6)
 
